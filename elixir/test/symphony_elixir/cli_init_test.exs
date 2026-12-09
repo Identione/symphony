@@ -396,7 +396,7 @@ defmodule SymphonyElixir.CLI.InitTest do
       assert contents =~ "  worker_notes: |\n    This host has no Swift.\n"
       # Appended inside the quoted block, before the closing quote.
       assert contents =~
-               "do not start another full gate. This host has no Swift.\" Prefer two sequential packages"
+               "<one-line error>`. This host has no Swift.\" Prefer two sequential packages"
 
       # Unset gate keeps the generic gate wording.
       assert contents =~ "repository's documented full local quality gate command"
@@ -415,7 +415,7 @@ defmodule SymphonyElixir.CLI.InitTest do
       # Front matter keeps the lines (literal block scalar, trimmed).
       assert contents =~ "  worker_notes: |\n    First rule.\n    Second rule.\nhooks:\n"
       # Body renders them as one sentence run inside the bullet.
-      assert contents =~ "do not start another full gate. First rule. Second rule.\" Prefer"
+      assert contents =~ "<one-line error>`. First rule. Second rule.\" Prefer"
     end
 
     test "rejects both --worker-notes and --worker-notes-file, empty values, and multi-line gate" do
@@ -471,6 +471,29 @@ defmodule SymphonyElixir.CLI.InitTest do
       )
 
     assert rendered_template_body == body_of.(canonical)
+  end
+
+  test "canonical prompt body carries the validation-gate rules" do
+    {:ok, canonical} = File.read(Path.join(File.cwd!(), "WORKFLOW.md"))
+
+    for rule <- [
+          "Gate: green at <HEAD short sha>",
+          "Send at most two gate-only follow-ups per issue",
+          "A run that should run tests but reports 0 tests is a failure, not a pass",
+          "fails before its tests run (a tool, emulator, SDK, port or crash error)",
+          "environment: <check> — <one-line error>",
+          "unverified: <check> — <error>",
+          "Gate follow-up: <n> of 2",
+          "`git diff --name-only <that sha>` (this includes uncommitted edits)"
+        ] do
+      assert canonical =~ rule
+    end
+
+    refute canonical =~ "rerun the gate if that pulled in changes"
+    # A repeated failure in an untouched test is a regression, not an environment problem.
+    refute canonical =~ "If a failure repeats with the same error on a re-run"
+    # The gate sha must cover uncommitted edits, so the diff is against the working tree.
+    refute canonical =~ "git diff --name-only <that sha> HEAD"
   end
 
   test "prints next-step commands using whichever invocation form the operator used" do
