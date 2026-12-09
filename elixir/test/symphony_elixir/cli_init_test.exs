@@ -479,14 +479,21 @@ defmodule SymphonyElixir.CLI.InitTest do
     for rule <- [
           "Gate: green at <HEAD short sha>",
           "Send at most two gate-only follow-ups per issue",
-          "A run that reports 0 tests is a failure, not a pass",
+          "A run that should run tests but reports 0 tests is a failure, not a pass",
+          "fails before its tests run (a tool, emulator, SDK, port or crash error)",
           "environment: <check> — <one-line error>",
-          "unverified: <check> — <error>"
+          "unverified: <check> — <error>",
+          "Gate follow-up: <n> of 2",
+          "`git diff --name-only <that sha>` (this includes uncommitted edits)"
         ] do
       assert canonical =~ rule
     end
 
     refute canonical =~ "rerun the gate if that pulled in changes"
+    # A repeated failure in an untouched test is a regression, not an environment problem.
+    refute canonical =~ "If a failure repeats with the same error on a re-run"
+    # The gate sha must cover uncommitted edits, so the diff is against the working tree.
+    refute canonical =~ "git diff --name-only <that sha> HEAD"
   end
 
   test "prints next-step commands using whichever invocation form the operator used" do
