@@ -149,8 +149,14 @@ Exit codes:
 - Codex review jobs retry on failure and are non-blocking; use the presence of
   `## Codex Review — <persona>` issue comments (not job status) as the signal
   that review feedback is available.
-- Do not enable auto-merge; this repo has no required checks so auto-merge can
-  skip tests.
+- Never use `--auto` or auto-merge.
+- Do not edit the PR title or body after the last push. The `edited` event
+  re-runs the workflow, the re-run skips the required checks, and the merge is
+  then blocked.
+- To check if a PR is merged, use `gh pr view <n> --json state,mergedAt`. There
+  is no `merged` field.
+- If a check cannot be read after 2 polls, write a blocker in the workpad and
+  end the turn.
 - If the remote PR branch advanced due to your own prior force-push or merge,
   avoid redundant merges; re-run the formatter locally if needed and
   `git push --force-with-lease`.

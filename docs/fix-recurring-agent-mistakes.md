@@ -50,6 +50,8 @@ String! and the query fails. Use IssueTeamStates (via issue.team.states) instead
 
 ### Fix 3 — Linear PR auto-attachment → "URL already exists" (16 errors)
 
+Status: applied in the workflow template, `elixir/WORKFLOW.md` and `.codex/skills/linear/SKILL.md`.
+
 **Root cause:** Linear auto-attaches a PR to an issue when the PR title contains the
 issue key (e.g. `IDE-141`). Claude then calls `attachmentLinkGitHubPR` manually and gets
 `INPUT_ERROR: This URL has already been used`.

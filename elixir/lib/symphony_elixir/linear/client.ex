@@ -264,7 +264,7 @@ defmodule SymphonyElixir.Linear.Client do
     request_fun = Keyword.get(opts, :request_fun, &post_graphql_request/2)
 
     with {:ok, headers} <- graphql_headers(),
-         {:ok, %{status: 200, body: body}} <- request_fun.(payload, headers) do
+         {:ok, %{status: 200, body: body}} <- request_with_retry(request_fun, payload, headers) do
       case RateLimit.maybe_record_response(body) do
         :rate_limited -> {:error, :rate_limited}
         :ok -> {:ok, body}
@@ -295,6 +295,34 @@ defmodule SymphonyElixir.Linear.Client do
         {:error, {:linear_api_request, reason}}
     end
   end
+
+  # Retry queries only: a mutation may have run before the connection closed.
+  @max_query_retries 2
+  @query_retry_delay_ms 200
+
+  defp request_with_retry(request_fun, payload, headers, attempt \\ 0) do
+    case request_fun.(payload, headers) do
+      {:error, %Req.TransportError{} = reason}
+      when attempt < @max_query_retries ->
+        if query_payload?(payload) do
+          Logger.warning("Linear GraphQL transport error, retrying attempt=#{attempt + 1}/#{@max_query_retries}: #{inspect(reason)}")
+
+          Process.sleep(@query_retry_delay_ms * (attempt + 1))
+          request_with_retry(request_fun, payload, headers, attempt + 1)
+        else
+          {:error, reason}
+        end
+
+      other ->
+        other
+    end
+  end
+
+  defp query_payload?(%{"query" => query}) when is_binary(query) do
+    not String.match?(query, ~r/^\s*(#[^\n]*\n\s*)*mutation\b/)
+  end
+
+  defp query_payload?(_payload), do: false
 
   @doc false
   @spec normalize_issue_for_test(map()) :: Issue.t() | nil

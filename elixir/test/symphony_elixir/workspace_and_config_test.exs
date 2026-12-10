@@ -772,6 +772,59 @@ defmodule SymphonyElixir.WorkspaceAndConfigTest do
     refute_receive {:stuck_call, _}, 50
   end
 
+  test "linear client retries a query after a closed transport error" do
+    {:ok, counter} = Agent.start_link(fn -> 0 end)
+
+    request_fun = fn _payload, _headers ->
+      case Agent.get_and_update(counter, &{&1 + 1, &1 + 1}) do
+        1 -> {:error, %Req.TransportError{reason: :closed}}
+        _ -> {:ok, %{status: 200, body: %{"data" => %{"viewer" => %{"id" => "u1"}}}}}
+      end
+    end
+
+    log =
+      ExUnit.CaptureLog.capture_log(fn ->
+        assert {:ok, %{"data" => %{"viewer" => %{"id" => "u1"}}}} =
+                 Client.graphql("query Viewer { viewer { id } }", %{}, request_fun: request_fun)
+      end)
+
+    assert Agent.get(counter, & &1) == 2
+    assert log =~ "[warning]"
+    assert log =~ "retrying"
+  end
+
+  test "linear client gives up after the retry limit for a query" do
+    {:ok, counter} = Agent.start_link(fn -> 0 end)
+
+    request_fun = fn _payload, _headers ->
+      Agent.update(counter, &(&1 + 1))
+      {:error, %Req.TransportError{reason: :closed}}
+    end
+
+    ExUnit.CaptureLog.capture_log(fn ->
+      assert {:error, {:linear_api_request, %Req.TransportError{reason: :closed}}} =
+               Client.graphql("query Viewer { viewer { id } }", %{}, request_fun: request_fun)
+    end)
+
+    assert Agent.get(counter, & &1) == 3
+  end
+
+  test "linear client does not retry a mutation after a transport error" do
+    {:ok, counter} = Agent.start_link(fn -> 0 end)
+
+    request_fun = fn _payload, _headers ->
+      Agent.update(counter, &(&1 + 1))
+      {:error, %Req.TransportError{reason: :closed}}
+    end
+
+    ExUnit.CaptureLog.capture_log(fn ->
+      assert {:error, {:linear_api_request, _}} =
+               Client.graphql("mutation M { x }", %{}, request_fun: request_fun)
+    end)
+
+    assert Agent.get(counter, & &1) == 1
+  end
+
   test "linear client logs response bodies for non-200 graphql responses" do
     body = %{
       "errors" => [
