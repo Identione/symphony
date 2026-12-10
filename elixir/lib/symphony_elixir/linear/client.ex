@@ -264,7 +264,7 @@ defmodule SymphonyElixir.Linear.Client do
     request_fun = Keyword.get(opts, :request_fun, &post_graphql_request/2)
 
     with {:ok, headers} <- graphql_headers(),
-         {:ok, %{status: 200, body: body}} <- request_with_retry(request_fun, payload, headers) do
+         {:ok, %{status: 200, body: body}} <- request_with_retry(request_fun, payload, headers, opts) do
       case RateLimit.maybe_record_response(body) do
         :rate_limited -> {:error, :rate_limited}
         :ok -> {:ok, body}
@@ -296,19 +296,23 @@ defmodule SymphonyElixir.Linear.Client do
     end
   end
 
-  # Retry queries only: a mutation may have run before the connection closed.
+  # Retry only documents that cannot change data, and only on connection
+  # resets. A mutation may have run before the connection closed. A timeout or
+  # a DNS error would block the poller, so those are not retried.
   @max_query_retries 2
   @query_retry_delay_ms 200
+  @retryable_transport_reasons [:closed, :econnreset, :epipe]
 
-  defp request_with_retry(request_fun, payload, headers, attempt \\ 0) do
+  defp request_with_retry(request_fun, payload, headers, opts, attempt \\ 0) do
     case request_fun.(payload, headers) do
-      {:error, %Req.TransportError{} = reason}
-      when attempt < @max_query_retries ->
-        if query_payload?(payload) do
+      {:error, %Req.TransportError{reason: transport_reason} = reason}
+      when attempt < @max_query_retries and transport_reason in @retryable_transport_reasons ->
+        if query_payload?(payload) and RateLimit.allowed?() do
           Logger.warning("Linear GraphQL transport error, retrying attempt=#{attempt + 1}/#{@max_query_retries}: #{inspect(reason)}")
 
-          Process.sleep(@query_retry_delay_ms * (attempt + 1))
-          request_with_retry(request_fun, payload, headers, attempt + 1)
+          delay = Keyword.get(opts, :retry_delay_ms, @query_retry_delay_ms)
+          Process.sleep(delay * (attempt + 1))
+          request_with_retry(request_fun, payload, headers, opts, attempt + 1)
         else
           {:error, reason}
         end
@@ -318,8 +322,11 @@ defmodule SymphonyElixir.Linear.Client do
     end
   end
 
+  # Fail closed: retry only when no `mutation` or `subscription` word occurs
+  # anywhere in the document (after `#` comments are removed).
   defp query_payload?(%{"query" => query}) when is_binary(query) do
-    not String.match?(query, ~r/^\s*(#[^\n]*\n\s*)*mutation\b/)
+    stripped = String.replace(query, ~r/#[^\n\r]*/, " ")
+    not String.match?(stripped, ~r/\b(mutation|subscription)\b/)
   end
 
   defp query_payload?(_payload), do: false

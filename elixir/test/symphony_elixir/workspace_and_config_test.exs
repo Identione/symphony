@@ -825,6 +825,101 @@ defmodule SymphonyElixir.WorkspaceAndConfigTest do
     assert Agent.get(counter, & &1) == 1
   end
 
+  for {label, doc} <- [
+        {"fragment before mutation", "fragment F on Issue { id } mutation M { x }"},
+        {"query then mutation", "query Q { a } mutation M { b }"},
+        {"comma before mutation", ",mutation M { x }"},
+        {"BOM before mutation", "\uFEFFmutation M { x }"},
+        {"comment before mutation", "# note\nmutation M { x }"},
+        {"subscription", "subscription S { x }"}
+      ] do
+    test "linear client does not retry a document with #{label}" do
+      {:ok, counter} = Agent.start_link(fn -> 0 end)
+
+      request_fun = fn _payload, _headers ->
+        Agent.update(counter, &(&1 + 1))
+        {:error, %Req.TransportError{reason: :closed}}
+      end
+
+      ExUnit.CaptureLog.capture_log(fn ->
+        assert {:error, {:linear_api_request, _}} =
+                 Client.graphql(unquote(doc), %{}, request_fun: request_fun, retry_delay_ms: 0)
+      end)
+
+      assert Agent.get(counter, & &1) == 1
+    end
+  end
+
+  for reason <- [:timeout, :nxdomain, :econnrefused] do
+    test "linear client does not retry a #{reason} transport error" do
+      {:ok, counter} = Agent.start_link(fn -> 0 end)
+
+      request_fun = fn _payload, _headers ->
+        Agent.update(counter, &(&1 + 1))
+        {:error, %Req.TransportError{reason: unquote(reason)}}
+      end
+
+      ExUnit.CaptureLog.capture_log(fn ->
+        assert {:error, {:linear_api_request, _}} =
+                 Client.graphql("query Viewer { viewer { id } }", %{}, request_fun: request_fun, retry_delay_ms: 0)
+      end)
+
+      assert Agent.get(counter, & &1) == 1
+    end
+  end
+
+  test "linear client does not retry a non-transport error" do
+    {:ok, counter} = Agent.start_link(fn -> 0 end)
+
+    request_fun = fn _payload, _headers ->
+      Agent.update(counter, &(&1 + 1))
+      {:error, :boom}
+    end
+
+    ExUnit.CaptureLog.capture_log(fn ->
+      assert {:error, {:linear_api_request, :boom}} =
+               Client.graphql("query Viewer { viewer { id } }", %{}, request_fun: request_fun, retry_delay_ms: 0)
+    end)
+
+    assert Agent.get(counter, & &1) == 1
+  end
+
+  test "linear client retries a plain query with a comment after a closed error" do
+    {:ok, counter} = Agent.start_link(fn -> 0 end)
+
+    request_fun = fn _payload, _headers ->
+      case Agent.get_and_update(counter, &{&1 + 1, &1 + 1}) do
+        1 -> {:error, %Req.TransportError{reason: :econnreset}}
+        _ -> {:ok, %{status: 200, body: %{"data" => %{}}}}
+      end
+    end
+
+    ExUnit.CaptureLog.capture_log(fn ->
+      assert {:ok, _} = Client.graphql("# hi\nquery Q { a }", %{}, request_fun: request_fun, retry_delay_ms: 0)
+    end)
+
+    assert Agent.get(counter, & &1) == 2
+  end
+
+  test "linear client does not retry while the rate-limit window is active" do
+    RateLimit.clear()
+    on_exit(fn -> RateLimit.clear() end)
+    {:ok, counter} = Agent.start_link(fn -> 0 end)
+
+    request_fun = fn _payload, _headers ->
+      Agent.update(counter, &(&1 + 1))
+      RateLimit.maybe_record_response(%{"errors" => [%{"extensions" => %{"code" => "RATELIMITED"}}]})
+      {:error, %Req.TransportError{reason: :closed}}
+    end
+
+    ExUnit.CaptureLog.capture_log(fn ->
+      assert {:error, {:linear_api_request, %Req.TransportError{reason: :closed}}} =
+               Client.graphql("query Viewer { viewer { id } }", %{}, request_fun: request_fun, retry_delay_ms: 0)
+    end)
+
+    assert Agent.get(counter, & &1) == 1
+  end
+
   test "linear client logs response bodies for non-200 graphql responses" do
     body = %{
       "errors" => [
