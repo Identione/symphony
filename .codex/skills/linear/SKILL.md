@@ -270,6 +270,12 @@ mutation MoveIssueToState($id: String!, $stateId: String!) {
 
 ### Attach a GitHub PR to an issue
 
+The Linear GitHub integration usually links the PR already. Before you call
+`attachmentLinkGitHubPR`, read the issue's attachments (`IssueDetails`,
+`attachments.nodes`) and check for the PR URL. Call the mutation only if the PR
+URL is missing. Linear answers "An attachment with the same URL already exists"
+when you link a PR twice. Never use `attachmentLinkURL` for a PR.
+
 Use the GitHub-specific attachment mutation when linking a PR:
 
 ```graphql
@@ -449,7 +455,8 @@ Rules:
 - For state transitions, fetch team states first and use the exact `stateId`
   instead of hardcoding names inside mutations.
 - Prefer `attachmentLinkGitHubPR` over a generic URL attachment when linking a
-  GitHub PR to a Linear issue.
+  GitHub PR to a Linear issue, but only after you check that the issue does not
+  already have the PR URL in its attachments.
 - Do not introduce new raw-token shell helpers for GraphQL access.
 - If you need shell work for uploads, only use it for signed upload URLs
   returned by `fileUpload`; those URLs already carry the needed authorization.
