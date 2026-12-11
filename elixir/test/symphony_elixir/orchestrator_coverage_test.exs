@@ -582,6 +582,74 @@ defmodule SymphonyElixir.OrchestratorCoverageTest do
 
   # ── startup terminal workspace cleanup (init) ─────────────────────────────
 
+  defp startup_cleanup_root(label) do
+    root = Path.join(System.tmp_dir!(), "symphony-startup-cleanup-#{label}-#{System.unique_integer([:positive])}")
+    File.mkdir_p!(root)
+    on_exit(fn -> File.rm_rf(root) end)
+    root
+  end
+
+  # Regression: a project with more terminal issues than the paginator cap
+  # (20 pages x 50) made the full terminal-state scan fail with
+  # `:linear_pagination_exhausted`, so startup cleanup was skipped on every
+  # restart. Cleanup must only look up the workspaces that exist on disk.
+  test "startup cleanup removes a terminal issue's workspace even when the full terminal-state scan fails" do
+    root = startup_cleanup_root("cap")
+    use_memory_tracker(workspace_root: root)
+
+    Application.put_env(
+      :symphony_elixir,
+      :memory_tracker_fetch_issues_by_states_response,
+      {:error, :linear_pagination_exhausted}
+    )
+
+    Application.put_env(:symphony_elixir, :memory_tracker_issues, [
+      issue("iss-done", "SC-1", state: "Done"),
+      issue("iss-active", "SC-2", state: "In Progress")
+    ])
+
+    for name <- ["SC-1", "SC-2", "not-an-issue"], do: File.mkdir_p!(Path.join(root, name))
+
+    start_orchestrator(:StartupCleanupCap)
+
+    refute File.exists?(Path.join(root, "SC-1"))
+    assert File.dir?(Path.join(root, "SC-2"))
+    assert File.dir?(Path.join(root, "not-an-issue"))
+
+    assert_receive {:memory_tracker_fetch_issues_by_identifiers, identifiers, states}
+    assert Enum.sort(identifiers) == ["SC-1", "SC-2", "not-an-issue"]
+    assert "Done" in states
+  end
+
+  test "startup cleanup does not query the tracker when no workspace exists" do
+    root = startup_cleanup_root("empty")
+    use_memory_tracker(workspace_root: root)
+
+    start_orchestrator(:StartupCleanupEmpty)
+
+    refute_receive {:memory_tracker_fetch_issues_by_identifiers, _identifiers, _states}, 50
+  end
+
+  test "startup cleanup keeps every workspace when the tracker lookup fails" do
+    root = startup_cleanup_root("error")
+    use_memory_tracker(workspace_root: root)
+
+    Application.put_env(:symphony_elixir, :memory_tracker_issues, [issue("iss-done", "SC-9", state: "Done")])
+    Application.put_env(:symphony_elixir, :memory_tracker_fetch_issues_by_identifiers_response, {:error, :boom})
+    on_exit(fn -> Application.delete_env(:symphony_elixir, :memory_tracker_fetch_issues_by_identifiers_response) end)
+
+    File.mkdir_p!(Path.join(root, "SC-9"))
+
+    log =
+      capture_log(fn ->
+        start_orchestrator(:StartupCleanupError)
+      end)
+
+    assert File.dir?(Path.join(root, "SC-9"))
+    assert log =~ "Skipping startup terminal workspace cleanup"
+    assert log =~ ":boom"
+  end
+
   # ── codex_worker_update: pid coercion + session_started turn counting ──────
 
   # ── claude_worker_update: pid coercion + non-token event + string usage ────

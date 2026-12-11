@@ -113,6 +113,29 @@ defmodule SymphonyElixir.Linear.Client do
   }
   """
 
+  # Startup cleanup asks only about the workspaces on disk. Linear cannot
+  # filter by identifier, so the query filters by issue number (plus project
+  # and state) and the caller keeps only exact identifier matches. The
+  # selection set is minimal on purpose: cleanup needs just the identifier.
+  @query_by_numbers """
+  query SymphonyLinearIssuesByNumber($projectSlug: String!, $stateNames: [String!]!, $numbers: [Float!]!, $first: Int!, $after: String) {
+    issues(filter: {project: {slugId: {eq: $projectSlug}}, state: {name: {in: $stateNames}}, number: {in: $numbers}}, first: $first, after: $after) {
+      nodes {
+        id
+        identifier
+        state {
+          name
+          type
+        }
+      }
+      pageInfo {
+        hasNextPage
+        endCursor
+      }
+    }
+  }
+  """
+
   @query_by_ids """
   query SymphonyLinearIssuesById($ids: [ID!]!, $first: Int!, $relationFirst: Int!) {
     issues(filter: {id: {in: $ids}}, first: $first) {
@@ -230,6 +253,29 @@ defmodule SymphonyElixir.Linear.Client do
         true ->
           do_fetch_by_states(project_slug, normalized_states, nil)
       end
+    end
+  end
+
+  @doc """
+  Fetches the issues of the configured project whose identifier is in
+  `identifiers` and whose state is in `state_names`. Names that do not look
+  like an issue identifier (`TEAM-123`) are ignored. Requests scale with the
+  number of identifiers, not with the size of the project.
+  """
+  @spec fetch_issues_by_identifiers([String.t()], [String.t()]) :: {:ok, [Issue.t()]} | {:error, term()}
+  def fetch_issues_by_identifiers(identifiers, state_names)
+      when is_list(identifiers) and is_list(state_names) do
+    tracker = Config.settings!().tracker
+
+    cond do
+      is_nil(tracker.api_key) ->
+        {:error, :missing_linear_api_token}
+
+      is_nil(tracker.project_slug) ->
+        {:error, :missing_linear_project_slug}
+
+      true ->
+        do_fetch_by_identifiers(tracker.project_slug, identifiers, state_names, &graphql/2)
     end
   end
 
@@ -376,6 +422,19 @@ defmodule SymphonyElixir.Linear.Client do
   end
 
   @doc false
+  @spec fetch_issues_by_identifiers_for_test(
+          String.t(),
+          [String.t()],
+          [String.t()],
+          (String.t(), map() -> {:ok, map()} | {:error, term()})
+        ) :: {:ok, [Issue.t()]} | {:error, term()}
+  def fetch_issues_by_identifiers_for_test(project_slug, identifiers, state_names, graphql_fun)
+      when is_binary(project_slug) and is_list(identifiers) and is_list(state_names) and
+             is_function(graphql_fun, 2) do
+    do_fetch_by_identifiers(project_slug, identifiers, state_names, graphql_fun)
+  end
+
+  @doc false
   @spec fetch_issue_states_by_ids_for_test([String.t()], (String.t(), map() -> {:ok, map()} | {:error, term()})) ::
           {:ok, [Issue.t()]} | {:error, term()}
   def fetch_issue_states_by_ids_for_test(issue_ids, graphql_fun)
@@ -431,6 +490,58 @@ defmodule SymphonyElixir.Linear.Client do
         decode_linear_page_response(body, assignee_filter)
       end
     end)
+  end
+
+  defp do_fetch_by_identifiers(project_slug, identifiers, state_names, graphql_fun) do
+    wanted = identifiers |> Enum.map(&to_string/1) |> MapSet.new()
+    states = state_names |> Enum.map(&to_string/1) |> Enum.uniq()
+
+    numbers =
+      wanted
+      |> Enum.flat_map(&identifier_number/1)
+      |> Enum.uniq()
+      |> Enum.sort()
+
+    if numbers == [] or states == [] do
+      {:ok, []}
+    else
+      with {:ok, issues} <- fetch_issues_by_numbers(project_slug, states, numbers, graphql_fun) do
+        {:ok, Enum.filter(issues, &MapSet.member?(wanted, &1.identifier))}
+      end
+    end
+  end
+
+  defp fetch_issues_by_numbers(project_slug, states, numbers, graphql_fun) do
+    numbers
+    |> Enum.chunk_every(@issue_page_size)
+    |> Enum.reduce_while({:ok, []}, fn chunk, {:ok, acc} ->
+      case fetch_issues_by_number_chunk(project_slug, states, chunk, graphql_fun) do
+        {:ok, issues} -> {:cont, {:ok, acc ++ issues}}
+        {:error, reason} -> {:halt, {:error, reason}}
+      end
+    end)
+  end
+
+  defp fetch_issues_by_number_chunk(project_slug, states, numbers, graphql_fun) do
+    Pagination.paginate(fn after_cursor ->
+      with {:ok, body} <-
+             graphql_fun.(@query_by_numbers, %{
+               projectSlug: project_slug,
+               stateNames: states,
+               numbers: numbers,
+               first: @issue_page_size,
+               after: after_cursor
+             }) do
+        decode_linear_page_response(body, nil)
+      end
+    end)
+  end
+
+  defp identifier_number(identifier) do
+    case Regex.run(~r/\A[A-Za-z][A-Za-z0-9]*-([0-9]+)\z/, identifier) do
+      [_match, digits] -> [String.to_integer(digits)]
+      nil -> []
+    end
   end
 
   defp prepend_page_issues(issues, acc_issues) when is_list(issues) and is_list(acc_issues) do

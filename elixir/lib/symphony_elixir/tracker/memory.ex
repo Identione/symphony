@@ -57,6 +57,21 @@ defmodule SymphonyElixir.Tracker.Memory do
     end
   end
 
+  @spec fetch_issues_by_identifiers([String.t()], [String.t()]) :: {:ok, [Issue.t()]} | {:error, term()}
+  def fetch_issues_by_identifiers(identifiers, state_names) do
+    send_event({:memory_tracker_fetch_issues_by_identifiers, identifiers, state_names})
+
+    with_injection(:memory_tracker_fetch_issues_by_identifiers_response, fn ->
+      wanted = MapSet.new(identifiers)
+      states = state_names |> Enum.map(&normalize_state/1) |> MapSet.new()
+
+      {:ok,
+       Enum.filter(issue_entries(), fn %Issue{identifier: identifier, state: state} ->
+         MapSet.member?(wanted, identifier) and MapSet.member?(states, normalize_state(state))
+       end)}
+    end)
+  end
+
   @spec create_comment(String.t(), String.t()) :: :ok | {:error, term()}
   def create_comment(issue_id, body) do
     with_injection(:memory_tracker_create_comment_response, fn ->

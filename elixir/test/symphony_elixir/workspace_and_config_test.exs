@@ -699,6 +699,72 @@ defmodule SymphonyElixir.WorkspaceAndConfigTest do
     assert_receive {:fetch_issue_states_page, ^query, %{ids: ^second_batch_ids, first: 5, relationFirst: 50}}
   end
 
+  test "linear client looks up issues by identifier with one number-filtered query per 50 identifiers" do
+    parent = self()
+
+    # 120 real identifiers, two names that are not issue identifiers, and a
+    # duplicate. Linear matches by number, so it may also return a same-number
+    # issue from another team (OTHER-7); only exact identifiers are kept.
+    identifiers = Enum.map(1..120, &"IDE-#{&1}") ++ [".cache", "notes", "IDE-7"]
+
+    graphql_fun = fn query, variables ->
+      send(parent, {:by_identifier_call, query, variables})
+
+      nodes =
+        Enum.flat_map(variables.numbers, fn
+          7 ->
+            [
+              %{"id" => "id-7", "identifier" => "IDE-7", "state" => %{"name" => "Done", "type" => "completed"}},
+              %{"id" => "other-7", "identifier" => "OTHER-7", "state" => %{"name" => "Done", "type" => "completed"}}
+            ]
+
+          110 ->
+            [%{"id" => "id-110", "identifier" => "IDE-110", "state" => %{"name" => "Canceled", "type" => "canceled"}}]
+
+          _number ->
+            []
+        end)
+
+      {:ok, %{"data" => %{"issues" => %{"nodes" => nodes, "pageInfo" => %{"hasNextPage" => false, "endCursor" => nil}}}}}
+    end
+
+    assert {:ok, issues} =
+             Client.fetch_issues_by_identifiers_for_test("proj", identifiers, ["Done", "Canceled"], graphql_fun)
+
+    assert issues |> Enum.map(& &1.identifier) |> Enum.sort() == ["IDE-110", "IDE-7"]
+    assert Enum.find(issues, &(&1.identifier == "IDE-110")).state == "Canceled"
+
+    assert_receive {:by_identifier_call, query, %{numbers: first_numbers} = first_vars}
+    assert query =~ "SymphonyLinearIssuesByNumber"
+    assert query =~ "number: {in: $numbers}"
+    assert first_vars.projectSlug == "proj"
+    assert first_vars.stateNames == ["Done", "Canceled"]
+    assert first_numbers == Enum.to_list(1..50)
+
+    assert_receive {:by_identifier_call, _query, %{numbers: second_numbers}}
+    assert second_numbers == Enum.to_list(51..100)
+
+    assert_receive {:by_identifier_call, _query, %{numbers: third_numbers}}
+    assert third_numbers == Enum.to_list(101..120)
+
+    refute_receive {:by_identifier_call, _query, _variables}, 50
+  end
+
+  test "linear client skips the identifier lookup when nothing looks like an issue identifier" do
+    graphql_fun = fn _query, _variables -> flunk("no request expected") end
+
+    assert {:ok, []} = Client.fetch_issues_by_identifiers_for_test("proj", [], ["Done"], graphql_fun)
+    assert {:ok, []} = Client.fetch_issues_by_identifiers_for_test("proj", [".cache", "tmp", "IDE-"], ["Done"], graphql_fun)
+    assert {:ok, []} = Client.fetch_issues_by_identifiers_for_test("proj", ["IDE-1"], [], graphql_fun)
+  end
+
+  test "linear client identifier lookup surfaces a request error" do
+    graphql_fun = fn _query, _variables -> {:error, {:linear_api_request, :timeout}} end
+
+    assert {:error, {:linear_api_request, :timeout}} =
+             Client.fetch_issues_by_identifiers_for_test("proj", ["IDE-1"], ["Done"], graphql_fun)
+  end
+
   test "linear client caps state-pagination at @max_pages and surfaces a stuck cursor" do
     max_pages = Pagination.max_pages()
     parent = self()

@@ -141,6 +141,26 @@ defmodule SymphonyElixir.Workspace do
     end
   end
 
+  @doc """
+  Lists the names of the directories directly under the local workspace root.
+  A missing root has no workspaces. Remote worker hosts are not listed.
+  """
+  @spec list_local_workspace_names() :: {:ok, [String.t()]} | {:error, term()}
+  def list_local_workspace_names do
+    root = Config.settings!().workspace.root
+
+    case File.ls(root) do
+      {:ok, entries} ->
+        {:ok, entries |> Enum.filter(&File.dir?(Path.join(root, &1))) |> Enum.sort()}
+
+      {:error, :enoent} ->
+        {:ok, []}
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
   @spec remove_issue_workspaces(term()) :: :ok
   def remove_issue_workspaces(identifier), do: remove_issue_workspaces(identifier, nil)
 
