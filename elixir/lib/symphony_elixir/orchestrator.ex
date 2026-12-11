@@ -2593,21 +2593,52 @@ defmodule SymphonyElixir.Orchestrator do
     |> Map.get(:worker_host)
   end
 
+  # Local roots: look up only the workspaces on disk. Walking every terminal
+  # issue of the project grows with its history and fails at the paginator
+  # cap. Remote worker roots cannot be listed cheaply, so they keep the full
+  # terminal-state scan.
   defp run_terminal_workspace_cleanup do
-    case Tracker.fetch_issues_by_states(Config.settings!().tracker.terminal_states) do
-      {:ok, issues} ->
-        issues
-        |> Enum.each(fn
-          %Issue{identifier: identifier} when is_binary(identifier) ->
-            cleanup_issue_workspace(identifier)
+    terminal_states = Config.settings!().tracker.terminal_states
 
-          _ ->
-            :ok
-        end)
+    case Config.settings!().worker.ssh_hosts do
+      [] -> cleanup_local_terminal_workspaces(terminal_states)
+      _worker_hosts -> cleanup_terminal_workspaces_by_state(terminal_states)
+    end
+  end
+
+  defp cleanup_local_terminal_workspaces(terminal_states) do
+    case Workspace.list_local_workspace_names() do
+      {:ok, []} ->
+        :ok
+
+      {:ok, names} ->
+        names
+        |> Tracker.fetch_issues_by_identifiers(terminal_states)
+        |> remove_terminal_issue_workspaces()
 
       {:error, reason} ->
-        Logger.warning("Skipping startup terminal workspace cleanup; failed to fetch terminal issues: #{inspect(reason)}")
+        Logger.warning("Skipping startup terminal workspace cleanup; failed to list workspaces: #{inspect(reason)}")
     end
+  end
+
+  defp cleanup_terminal_workspaces_by_state(terminal_states) do
+    terminal_states
+    |> Tracker.fetch_issues_by_states()
+    |> remove_terminal_issue_workspaces()
+  end
+
+  defp remove_terminal_issue_workspaces({:ok, issues}) do
+    Enum.each(issues, fn
+      %Issue{identifier: identifier} when is_binary(identifier) ->
+        cleanup_issue_workspace(identifier)
+
+      _ ->
+        :ok
+    end)
+  end
+
+  defp remove_terminal_issue_workspaces({:error, reason}) do
+    Logger.warning("Skipping startup terminal workspace cleanup; failed to fetch terminal issues: #{inspect(reason)}")
   end
 
   defp notify_dashboard do

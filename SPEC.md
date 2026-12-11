@@ -83,7 +83,7 @@ Important boundary:
 3. `Issue Tracker Client`
    - Fetches candidate issues in active states.
    - Fetches current states for specific issue IDs (reconciliation).
-   - Fetches terminal-state issues during startup cleanup.
+   - Fetches the terminal-state issues that still have a workspace during startup cleanup.
    - Normalizes tracker payloads into a stable issue model.
 
 4. `Orchestrator`
@@ -1352,11 +1352,21 @@ Part B: Tracker state refresh
 
 When the service starts:
 
-1. Query tracker for issues in terminal states.
-2. For each returned issue identifier, remove the corresponding workspace directory.
-3. If the terminal-issues fetch fails, log a warning and continue startup.
+1. List the workspace directories under the local `workspace.root`. If there are none, stop: no
+   tracker call is needed.
+2. Query the tracker only for those identifiers, restricted to terminal states
+   (`fetch_issues_by_identifiers`, Section 11.1).
+3. For each returned issue identifier, remove the corresponding workspace directory.
+4. If listing the root or the tracker fetch fails, log a warning and continue startup.
 
-This prevents stale terminal workspaces from accumulating after restarts.
+This prevents stale terminal workspaces from accumulating after restarts. The cost scales with the
+number of workspaces on disk, not with the project's history: a full terminal-state scan of a
+long-lived project can exceed a page-walk cap (the reference implementation stops at 20 pages of 50)
+and would then skip cleanup on every restart.
+
+With `worker.ssh_hosts` configured, remote workspace roots cannot be listed cheaply, so the
+implementation falls back to querying all terminal-state issues (`fetch_issues_by_states`) and
+removing each one's workspace on every worker host.
 
 ### 8.7 Parent Issue Auto-Completion
 
@@ -2037,10 +2047,18 @@ An implementation MUST support these tracker adapter operations:
    - Return issues in configured active states for a configured project.
 
 2. `fetch_issues_by_states(state_names)`
-   - Used for startup terminal cleanup.
+   - Used for startup terminal cleanup when workspaces live on remote worker hosts.
 
 3. `fetch_issue_states_by_ids(issue_ids)`
    - Used for active-run reconciliation.
+
+4. `fetch_issues_by_identifiers(identifiers, state_names)`
+   - Used for startup terminal cleanup of local workspaces (Section 8.6).
+   - Returns only issues of the configured project whose identifier is in `identifiers` and whose
+     state is in `state_names`. Names that are not issue identifiers are ignored.
+   - Linear has no identifier filter: the query filters by `number: { in: $numbers }` (numbers
+     parsed from `TEAM-123`, at most 50 per request) plus project and state, and the client keeps
+     only exact identifier matches.
 
 ### 11.2 Query Semantics (Linear)
 
@@ -3185,6 +3203,8 @@ Unless otherwise noted, Sections 17.1 through 17.7 are `Core Conformance`. Bulle
 - Candidate issue fetch uses active states and project slug
 - Linear query uses the specified project filter field (`slugId`)
 - Empty `fetch_issues_by_states([])` returns empty without API call
+- `fetch_issues_by_identifiers` sends no request when no name is an issue identifier, batches
+  numbers 50 per request, and drops same-number issues from other teams
 - Pagination preserves order across multiple pages
 - Blockers are normalized from inverse relations of type `blocks`
 - Labels are normalized to lowercase
