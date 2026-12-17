@@ -612,27 +612,12 @@ defmodule SymphonyElixir.Workspace do
 
     Logger.info("Running workspace hook hook=#{hook_name} #{issue_log_context(issue_context)} workspace=#{workspace} worker_host=local")
 
-    task =
-      Task.async(fn ->
-        # Non-login shell on purpose: the daemon is launched via `mise exec`, so its
-        # inherited PATH already carries the activated toolchain (codex/uv/gh). A login
-        # shell (`-lc`) sources /etc/profile, which on Debian *assigns* PATH (not
-        # appends), clobbering the mise dirs and leaving the bare system default — which
-        # breaks hooks that shell out to those tools (e.g. a clone whose git credential
-        # helper is `gh auth git-credential`). The general rule: a login shell is only
-        # safe at the bottom of a process tree; spawning one here — nested under the env
-        # mise already built — is the anti-pattern. Don't reintroduce `-l`.
-        System.cmd("sh", ["-c", command], cd: workspace, stderr_to_stdout: true)
-      end)
-
-    case Task.yield(task, timeout_ms) do
+    case run_local_hook_command(command, workspace, timeout_ms) do
       {:ok, cmd_result} ->
         handle_hook_command_result(cmd_result, workspace, issue_context, hook_name)
 
-      nil ->
-        Task.shutdown(task, :brutal_kill)
-
-        Logger.warning("Workspace hook timed out hook=#{hook_name} #{issue_log_context(issue_context)} workspace=#{workspace} worker_host=local timeout_ms=#{timeout_ms}")
+      {:timeout, os_pid} ->
+        Logger.warning("Workspace hook timed out hook=#{hook_name} #{issue_log_context(issue_context)} workspace=#{workspace} worker_host=local timeout_ms=#{timeout_ms} os_pid=#{os_pid || "n/a"}")
 
         {:error, {:workspace_hook_timeout, hook_name, timeout_ms}}
     end
@@ -652,6 +637,101 @@ defmodule SymphonyElixir.Workspace do
 
       {:error, reason} ->
         {:error, reason}
+    end
+  end
+
+  # Runs a local hook as `sh -c <command>` and kills its whole process tree on
+  # timeout. Killing only the Elixir side (the old `Task.shutdown` around
+  # `System.cmd/3`) left the shell and its children running: a timed-out
+  # `git clone` in `after_create` kept writing into the workspace after the
+  # failure cleanup removed it. That left a half-written `.git`, which later
+  # attempts reused as an existing workspace and never bootstrapped again.
+  #
+  # The VM starts each port child as the leader of a new session and process
+  # group (pgid == os_pid), so `kill -KILL -- -<os_pid>` reaches every
+  # descendant that has not started its own session.
+  #
+  # Non-login shell on purpose: the daemon is launched via `mise exec`, so its
+  # inherited PATH already carries the activated toolchain (codex/uv/gh). A login
+  # shell (`-lc`) sources /etc/profile, which on Debian *assigns* PATH (not
+  # appends), clobbering the mise dirs and leaving the bare system default — which
+  # breaks hooks that shell out to those tools (e.g. a clone whose git credential
+  # helper is `gh auth git-credential`). The general rule: a login shell is only
+  # safe at the bottom of a process tree; spawning one here — nested under the env
+  # mise already built — is the anti-pattern. Don't reintroduce `-l`.
+  defp run_local_hook_command(command, workspace, timeout_ms) do
+    port =
+      Port.open(
+        {:spawn_executable, System.find_executable("sh") || "/bin/sh"},
+        [:binary, :exit_status, :stderr_to_stdout, :hide, args: ["-c", command], cd: workspace]
+      )
+
+    os_pid =
+      case Port.info(port, :os_pid) do
+        {:os_pid, os_pid} -> os_pid
+        nil -> nil
+      end
+
+    deadline = System.monotonic_time(:millisecond) + timeout_ms
+
+    case collect_hook_output(port, [], deadline) do
+      {:ok, output, status} ->
+        {:ok, {output, status}}
+
+      :timeout ->
+        kill_hook_process_group(os_pid)
+        close_hook_port(port)
+        {:timeout, os_pid}
+    end
+  end
+
+  defp collect_hook_output(port, acc, deadline) do
+    remaining = max(deadline - System.monotonic_time(:millisecond), 0)
+
+    receive do
+      {^port, {:data, data}} ->
+        collect_hook_output(port, [acc, data], deadline)
+
+      {^port, {:exit_status, status}} ->
+        {:ok, IO.iodata_to_binary(acc), status}
+    after
+      remaining -> :timeout
+    end
+  end
+
+  defp kill_hook_process_group(nil), do: :ok
+
+  defp kill_hook_process_group(os_pid) when is_integer(os_pid) do
+    # Group first; fall back to the shell alone if it is not a group leader.
+    with {_output, status} when status != 0 <- kill_os_process(["--", "-#{os_pid}"]) do
+      kill_os_process([to_string(os_pid)])
+    end
+
+    :ok
+  end
+
+  defp kill_os_process(target_args) do
+    System.cmd("kill", ["-KILL" | target_args], stderr_to_stdout: true)
+  rescue
+    _error -> {"", 1}
+  end
+
+  defp close_hook_port(port) do
+    safe_port_close(port)
+    flush_hook_port_messages(port)
+  end
+
+  defp safe_port_close(port) do
+    Port.close(port)
+  rescue
+    ArgumentError -> true
+  end
+
+  defp flush_hook_port_messages(port) do
+    receive do
+      {^port, _message} -> flush_hook_port_messages(port)
+    after
+      0 -> :ok
     end
   end
 
