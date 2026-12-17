@@ -1,0 +1,25 @@
+[Unit]
+Description=Symphony nightly upgrade of the agent toolchain
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# Edit this line: the path of the deployed Symphony checkout on this host.
+Environment=SYMPHONY_ROOT=%h/symphony
+# Optional: a command that gets a short summary on stdin after a failure or an upgrade.
+#Environment=SYMPHONY_AUTO_UPGRADE_NOTIFY_CMD=/path/to/notify.sh
+
+# The script runs in a fish login shell. The daemons that "make upgrade-all"
+# restarts inherit this environment. The API keys are in the fish config, so a
+# plain shell would start the daemons without the keys.
+ExecStart=/usr/bin/env fish -l -c '"$SYMPHONY_ROOT/scripts/auto-upgrade-tools.sh"'
+
+# A oneshot service kills all processes left in its cgroup when it ends. The
+# daemons that "make upgrade-all" starts are in this cgroup. KillMode=process
+# A oneshot service has no start time limit by default.
+TimeoutStartSec=45min
+# kills only the main process, so the daemons stay alive.
+KillMode=process
+# A oneshot service has no start time limit by default.
+TimeoutStartSec=45min
