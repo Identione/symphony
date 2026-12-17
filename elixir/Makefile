@@ -89,11 +89,14 @@ all: ci
 
 # Bump the eager-tracked agent toolchain and refresh both lockfiles in one go:
 # codex (mise.lock, "latest" pin) and claude-agent-sdk (priv/claude_agent/uv.lock,
-# ">=" spec). Line-pinned tools (erlang/elixir/uv) stay put — change those by
-# editing mise.toml. This is distinct from the root `make upgrade`, which rebuilds
+# ">=" spec). Only claude-agent-sdk moves in uv.lock: its other packages change
+# only when the new SDK needs them. A full `uv lock --upgrade` also moves `mcp`
+# and about 30 more packages, and that is a deliberate change with its own review
+# (2026-12-17: the full upgrade broke tests/test_tool_bridge.py). Line-pinned
+# tools (erlang/elixir/uv) stay put — change those by editing mise.toml. This is distinct from the root `make upgrade`, which rebuilds
 # the escript and restarts instance daemons after a `git pull`.
 upgrade-tools:
 	mise upgrade codex
-	cd priv/claude_agent && mise exec -- uv lock --upgrade
+	cd priv/claude_agent && mise exec -- uv lock --upgrade-package claude-agent-sdk
 	@echo
 	@echo "Lockfiles refreshed. Run 'make all', then commit mise.lock + priv/claude_agent/uv.lock."

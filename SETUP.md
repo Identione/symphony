@@ -342,3 +342,31 @@ The maintainer's live `~/.codex/config.toml` also includes
 Symphony source code — it is a personal mirror cache used by an
 `after_create` hook variant. Don't copy it unless you have an equivalent
 setup.
+
+## Nightly toolchain upgrade (Linux host, systemd --user)
+
+`scripts/auto-upgrade-tools.sh` upgrades `codex` and `claude-agent-sdk` each night. It works like this:
+
+1. It skips the run when another run is active or when an agent session runs. An agent session runs when the orchestrator of an instance reports a running session (`make api-state`), or when an agent process is below an instance daemon. Other processes on the host do not count.
+2. It makes a scratch clone of `origin/main` and runs `make -C elixir upgrade-tools` there.
+3. When a lockfile changed, it runs the gate: `make python-test`, the real SDK smoke (`scripts/claude_sdk_smoke.py`, this costs a small amount of API money), and `codex --version`. A failed gate stops the job. Nothing is pushed.
+4. It pushes branch `auto/upgrade-tools-<date>`, opens a PR and squash-merges it. The `gh` CLI must be logged in.
+5. It deploys to the deployed checkout: `git checkout --detach origin/main`, `make resync-bodies`, `uv sync --frozen`, `make upgrade-all`. It skips this when agents run (the next run does it) and refuses when the checkout has uncommitted changes.
+6. It checks `make check-bodies` and that each daemon that ran before runs again.
+
+Install:
+
+```bash
+mkdir -p ~/.config/systemd/user
+cp scripts/systemd/symphony-auto-upgrade.{service,timer} ~/.config/systemd/user/
+# Edit Environment=SYMPHONY_ROOT=... in the service file.
+systemctl --user daemon-reload
+systemctl --user enable --now symphony-auto-upgrade.timer
+loginctl enable-linger "$USER"   # run when no one is logged in
+```
+
+Env variables: `SYMPHONY_ROOT` (deployed checkout), `SYMPHONY_AUTO_UPGRADE_NOTIFY_CMD` (command that gets a short summary on stdin after a failure or an upgrade), `SYMPHONY_AUTO_UPGRADE_BRANCH` (default `main`), `SYMPHONY_AUTO_UPGRADE_LOCK_DIR`, `SYMPHONY_AUTO_UPGRADE_VERIFY_WAIT` (seconds, default 60).
+
+Test without side effects: `scripts/auto-upgrade-tools.sh --dry-run` (no push, no merge, no restart). It still runs the gate.
+
+Turn it off: `systemctl --user disable --now symphony-auto-upgrade.timer`.

@@ -1,0 +1,10 @@
+[Unit]
+Description=Run the Symphony toolchain upgrade every night
+
+[Timer]
+OnCalendar=*-*-* 04:30:00
+# Run a missed job when the host starts again.
+Persistent=true
+
+[Install]
+WantedBy=timers.target
