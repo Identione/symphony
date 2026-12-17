@@ -2445,7 +2445,11 @@ defmodule SymphonyElixir.Orchestrator do
 
     error_suffix = if is_binary(error), do: " error=#{error}", else: ""
 
-    Logger.warning("Retrying issue_id=#{issue_id} issue_identifier=#{identifier} session_id=#{session_id} in #{delay_ms}ms (attempt #{next_attempt})#{error_suffix}")
+    if metadata[:delay_type] == :continuation do
+      Logger.info("Continuation check issue_id=#{issue_id} issue_identifier=#{identifier} session_id=#{session_id} in #{delay_ms}ms (attempt #{next_attempt})")
+    else
+      Logger.warning("Retrying issue_id=#{issue_id} issue_identifier=#{identifier} session_id=#{session_id} in #{delay_ms}ms (attempt #{next_attempt})#{error_suffix}")
+    end
 
     %{
       state
