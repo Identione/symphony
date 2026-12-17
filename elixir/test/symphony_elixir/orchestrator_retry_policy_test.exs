@@ -330,6 +330,39 @@ defmodule SymphonyElixir.OrchestratorRetryPolicyTest do
       refute Map.has_key?(state.blocked, issue_id)
     end
 
+    test "normal completion logs the continuation check at info, not as a Retrying warning" do
+      pid = start_orchestrator!(:ContinuationLogOrchestrator)
+      issue_id = "continuation-log"
+      ref = seed_running_entry!(pid, issue_id, "CONT-LOG")
+
+      log =
+        ExUnit.CaptureLog.capture_log([level: :info], fn ->
+          send(pid, {:DOWN, ref, :process, self(), :normal})
+          Process.sleep(75)
+          :sys.get_state(pid)
+        end)
+
+      assert log =~ "[info] Continuation check issue_id=#{issue_id} issue_identifier=CONT-LOG"
+      assert log =~ "(attempt 1)"
+      refute log =~ "Retrying issue_id=#{issue_id}"
+    end
+
+    test "failure retry still logs the Retrying warning" do
+      pid = start_orchestrator!(:FailureRetryLogOrchestrator)
+      issue_id = "failure-retry-log"
+      ref = seed_running_entry!(pid, issue_id, "FAIL-LOG")
+
+      log =
+        ExUnit.CaptureLog.capture_log([level: :info], fn ->
+          send(pid, {:DOWN, ref, :process, self(), :boom})
+          Process.sleep(75)
+          :sys.get_state(pid)
+        end)
+
+      assert log =~ "[warning] Retrying issue_id=#{issue_id} issue_identifier=FAIL-LOG"
+      refute log =~ "Continuation check issue_id=#{issue_id}"
+    end
+
     test "missing classification (raw exit) falls back to the historical exponential backoff" do
       pid = start_orchestrator!(:UnknownFallbackOrchestrator)
       issue_id = "ide-72-unknown"
