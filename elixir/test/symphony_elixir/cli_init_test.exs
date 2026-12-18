@@ -473,6 +473,32 @@ defmodule SymphonyElixir.CLI.InitTest do
     assert rendered_template_body == body_of.(canonical)
   end
 
+  test "canonical prompt body carries the gate-stop and workpad-path rules" do
+    # The byte-identity test above covers the template copy of the same text.
+    {:ok, canonical} = File.read(Path.join(File.cwd!(), "WORKFLOW.md"))
+
+    for rule <- [
+          # Environment failures stop the worker; a failing test is never one.
+          "fails before its tests run (a tool, emulator, SDK, port or crash error)",
+          "`environment: <check> — <one-line error>`",
+          "A failing test is never an environment problem",
+          "neither is a compile, format, lint or type error from your changes",
+          # The follow-up cap survives continuations through the workpad.
+          "Send at most two gate-only follow-ups per issue",
+          "`Gate follow-up: <n> of 2`",
+          # Only environment checks may go on as unverified; a red test blocks.
+          "`unverified: <check> — <error>`",
+          "`blocker: gate red — <failing tests>`",
+          "`blocker: gate unavailable — <error>`",
+          # The host cannot see the sandbox's private /tmp.
+          "never a path under `/tmp`"
+        ] do
+      assert canonical =~ rule, "missing prompt rule: #{rule}"
+    end
+
+    refute canonical =~ "send one gate-only follow-up package"
+  end
+
   test "prints next-step commands using whichever invocation form the operator used" do
     # Regression: previously the printed lines always read `symphony preflight …`
     # and `symphony start …` regardless of how the binary was invoked. A user
