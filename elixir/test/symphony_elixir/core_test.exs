@@ -1158,6 +1158,10 @@ defmodule SymphonyElixir.CoreTest do
           refute String.contains?(with_guard, "/simplify"),
                  "codex render must not mention /simplify"
 
+          # The gate exception points to the claude-only Delegation section.
+          refute with_guard =~ "`environment:`",
+                 "codex render must not offer the `environment:` gate exception"
+
           # The condensed body carries three claude-only guards. Codex has none
           # of these tools, and the Delegation section is phrased as mandatory
           # ("almost all repository work MUST run ... via the `Agent` tool"), so
