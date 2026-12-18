@@ -1481,6 +1481,9 @@ Execution contract:
 - On POSIX systems, `sh -lc <script>` (or a stricter equivalent such as `bash -lc <script>`) is a
   conforming default.
 - Hook timeout uses `hooks.timeout_ms`; default: `60000 ms`.
+- On timeout, terminate the hook's whole process tree (for example, its process group), not just
+  the shell. A process that outlives the timeout can write into the workspace after failure
+  cleanup removed it, and leave a partial workspace that later attempts reuse.
 - Log hook start, failures, and timeouts.
 
 Failure semantics:

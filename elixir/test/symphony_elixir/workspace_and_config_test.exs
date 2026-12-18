@@ -470,6 +470,37 @@ defmodule SymphonyElixir.WorkspaceAndConfigTest do
     end
   end
 
+  test "after_create hook timeout kills the hook's child processes" do
+    workspace_root =
+      Path.join(
+        System.tmp_dir!(),
+        "symphony-elixir-workspace-hook-kill-#{System.unique_integer([:positive])}"
+      )
+
+    marker = workspace_root <> "-late-write"
+
+    try do
+      write_workflow_file!(Workflow.workflow_file_path(),
+        workspace_root: workspace_root,
+        hook_timeout_ms: 200,
+        # A background child (like the `git clone` that outlived a timed-out
+        # hook) writes after the deadline unless the whole group is killed.
+        hook_after_create: "(sleep 1; touch '#{marker}') & sleep 1; touch '#{marker}'"
+      )
+
+      assert {:error, {:workspace_hook_timeout, "after_create", 200}} =
+               Workspace.create_for_issue("MT-HOOK-KILL")
+
+      Process.sleep(1_500)
+
+      refute File.exists?(marker)
+      refute File.exists?(Path.join(workspace_root, "MT-HOOK-KILL"))
+    after
+      File.rm_rf(workspace_root)
+      File.rm(marker)
+    end
+  end
+
   test "workspace creates an empty directory when no bootstrap hook is configured" do
     workspace_root =
       Path.join(
