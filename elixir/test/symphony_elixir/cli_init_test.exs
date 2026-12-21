@@ -490,6 +490,8 @@ defmodule SymphonyElixir.CLI.InitTest do
           "`unverified: <check> — <error>`",
           "`blocker: gate red — <failing tests>`",
           "`blocker: gate unavailable — <error>`",
+          # A timeout must leave the active state, or the next run starts the same gate.
+          "write `blocker: gate timeout` in the workpad, move the issue to `Human Review`",
           # The host cannot see the sandbox's private /tmp.
           "never a path under `/tmp`"
         ] do
@@ -497,6 +499,7 @@ defmodule SymphonyElixir.CLI.InitTest do
     end
 
     refute canonical =~ "send one gate-only follow-up package"
+    refute canonical =~ "`blocker: gate timeout` in the workpad and end the turn"
   end
 
   test "prints next-step commands using whichever invocation form the operator used" do
