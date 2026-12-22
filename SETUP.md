@@ -124,7 +124,7 @@ uv run --project /abs/path/to/elixir/priv/claude_agent python -m symphony_claude
 claude:
   command: jai --dir $SYMPHONY_CLAUDE_PRIV_DIR uv run --project $SYMPHONY_CLAUDE_PRIV_DIR python -m symphony_claude_agent
   config_dir: ~/.claude-identione
-  model: claude-opus-4-7
+  model: opus  # alias: newest Opus the bundled CLI knows; use a full ID to pin
   permission_mode: dontAsk
   allowed_tools: [Read, Glob, Grep, Edit, Write, MultiEdit, Bash, BashOutput, KillBash, TodoWrite, NotebookEdit, mcp__symphony__linear_graphql]
   setting_sources: []

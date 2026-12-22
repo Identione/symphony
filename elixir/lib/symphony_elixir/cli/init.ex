@@ -933,9 +933,11 @@ defmodule SymphonyElixir.CLI.Init do
         command: uv run --project $SYMPHONY_CLAUDE_PRIV_DIR python -m symphony_claude_agent
         # Per-issue-state overrides, keyed by Linear state name (case-insensitive;
         # an entry wins over the top-level model/effort). Mechanical Merging/land
-        # runs don't need the flagship at effort high.
+        # runs don't need the flagship at effort high. The aliases opus/sonnet/haiku
+        # follow the newest model the bundled CLI knows, so they move with the SDK
+        # upgrade. Use a full ID to pin one version.
         # model_by_state:
-        #   Merging: claude-sonnet-5
+        #   Merging: sonnet
         # effort_by_state:
         #   Merging: low
         #   Rework: medium

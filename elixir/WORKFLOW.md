@@ -89,7 +89,7 @@ agent:
   #   engine: api                    # "api" = direct x-api-key Messages call (needs api_key);
   #                                   # "sidecar" = one read-only turn via the Claude SDK sidecar,
   #                                   #   reusing the Claude adapter's subscription OAuth (no api_key)
-  #   model: claude-sonnet-4-6
+  #   model: claude-sonnet-5-6       # full ID: the api engine does not accept aliases
   #   api_key: $ANTHROPIC_API_KEY    # api engine only; resolved like tracker.api_key/$LINEAR_API_KEY.
   #                                   # Ignored by engine: sidecar (auth comes from the Claude OAuth).
   #   streak_to_llm: 5               # consult after 5 consecutive deterministic no-progress turns
@@ -131,14 +131,16 @@ agent:
     config_dir: ~/.claude
     # model unpinned → CLI/Max default. effort: low|medium|high|xhigh|max
     # (xhigh is Opus > 4.7 -only). Both default via the SDK when unset.
-    # model: claude-opus-5-5
+    # The aliases opus/sonnet/haiku follow the newest model the bundled CLI knows,
+    # so they move with the SDK upgrade. Use a full ID to pin one version.
+    # model: opus
     # effort: medium
     # Per-issue-state overrides, keyed by Linear state name (case-insensitive; an
     # entry wins over the top-level model/effort). Mechanical Merging/land runs
     # don't need the flagship at effort high — most of their output tokens are
     # invisible thinking (docs/investigations/claude-session-token-optimization.md).
     # model_by_state:
-    #   Merging: claude-sonnet-5
+    #   Merging: sonnet
     # effort_by_state:
     #   Merging: low
     #   Rework: medium

@@ -14,7 +14,7 @@ defmodule SymphonyElixir.Overseer.SidecarClient do
   Read-only by construction: the session is launched isolated
   (`setting_sources: []`, `allowed_tools: []`) with a single turn, so the model
   cannot read files, run commands, or touch the workspace — it only emits the
-  verdict. Unlike the `api` engine there is no forced `tool_choice`, so we ask
+  verdict. Unlike the `api` engine there is no `emit_verdict` tool, so we ask
   for a bare JSON object (`PromptBuilder` `:json` mode) and parse it back into the
   same string-keyed map `Overseer.parse/1` validates.
 

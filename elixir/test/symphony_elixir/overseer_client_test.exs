@@ -3,7 +3,7 @@ defmodule SymphonyElixir.Overseer.ClientTest do
   HTTP-path coverage for the Layer 2 overseer engine (IDE-212). A tiny local
   Plug router (served by Bandit on an OS-assigned port) stands in for the
   Anthropic Messages API via the `:overseer_api_base_url` test seam, so the
-  forced-tool request shape and every fail-open error path are exercised without
+  request shape and every fail-open error path are exercised without
   a live endpoint.
   """
   use ExUnit.Case, async: false
@@ -24,8 +24,9 @@ defmodule SymphonyElixir.Overseer.ClientTest do
       respond(conn, mode)
     end
 
-    defp respond(conn, :ok) do
+    defp respond(conn, mode) when mode in [:ok, :truncated] do
       body = %{
+        "stop_reason" => if(mode == :ok, do: "tool_use", else: "max_tokens"),
         "content" => [
           %{
             "type" => "tool_use",
@@ -45,7 +46,7 @@ defmodule SymphonyElixir.Overseer.ClientTest do
     end
 
     defp respond(conn, :no_tool) do
-      json(conn, 200, %{"content" => [%{"type" => "text", "text" => "hi"}]})
+      json(conn, 200, %{"stop_reason" => "end_turn", "content" => [%{"type" => "text", "text" => "hi"}]})
     end
 
     defp respond(conn, :http_error) do
@@ -77,7 +78,7 @@ defmodule SymphonyElixir.Overseer.ClientTest do
   end
 
   defp config do
-    %OverseerConfig{model: "claude-sonnet-4-6", api_key: "test-key", timeout_ms: 5_000}
+    %OverseerConfig{model: "claude-sonnet-5-6", api_key: "test-key", timeout_ms: 5_000}
   end
 
   defp messages, do: %{system: "sys", user: "usr"}
@@ -88,13 +89,25 @@ defmodule SymphonyElixir.Overseer.ClientTest do
     assert input["recommended_action"] == "continue"
   end
 
-  test "forces the emit_verdict tool and sends the system+user content" do
+  test "offers only the emit_verdict tool and sends the system+user content" do
     Client.classify(messages(), config())
     assert_receive {:overseer_request, body}
     assert body["system"] == "sys"
     assert [%{"role" => "user", "content" => "usr"}] = body["messages"]
-    assert body["tool_choice"]["name"] == "emit_verdict"
+    assert body["tool_choice"] == %{"type" => "auto", "disable_parallel_tool_use" => true}
     assert [%{"name" => "emit_verdict"}] = body["tools"]
+    assert body["output_config"] == %{"effort" => "low"}
+  end
+
+  test "omits output_config when effort is nil" do
+    Client.classify(messages(), %{config() | effort: nil})
+    assert_receive {:overseer_request, body}
+    refute Map.has_key?(body, "output_config")
+  end
+
+  @tag mode: :truncated
+  test "fails open when the tool call was cut short" do
+    assert {:error, {:overseer_stop_reason, "max_tokens"}} = Client.classify(messages(), config())
   end
 
   @tag mode: :no_tool
