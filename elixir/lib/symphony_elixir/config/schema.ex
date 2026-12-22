@@ -604,9 +604,9 @@ defmodule SymphonyElixir.Config.Schema do
       # (`Overseer.SidecarClient`), reusing the Claude adapter's subscription
       # OAuth so no separate API key is needed (IDE-230 Path B).
       field(:engine, :string, default: "api")
-      field(:model, :string, default: "claude-sonnet-4-6")
-      # Reasoning-effort knob carried for parity with the Claude adapter; the
-      # direct Messages API path does not forward it today.
+      field(:model, :string, default: "claude-sonnet-5-6")
+      # Reasoning effort, sent by both engines. Set it to null for a model that
+      # rejects the parameter.
       field(:effort, :string, default: "low")
       # Resolved from `$ANTHROPIC_API_KEY` when set to the literal token or left
       # unset (mirrors `tracker.api_key`/`$LINEAR_API_KEY`). Required by the

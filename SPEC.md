@@ -994,9 +994,11 @@ not require recognizing or validating extension fields unless that extension is 
   - `agent.overseer.engine`: enum (`api` | `sidecar`), default `api`. `api` = direct read-only
     Anthropic Messages call (needs `api_key`). `sidecar` = one read-only turn via the Claude SDK
     sidecar, reusing the Claude adapter's subscription OAuth (IDE-230 Path B; no `api_key`).
-  - `agent.overseer.model`: string, default `claude-sonnet-4-6`
-  - `agent.overseer.effort`: string, default `low` — carried for adapter parity; not forwarded on
-    the direct Messages API path today
+  - `agent.overseer.model`: string, default `claude-sonnet-5-6`. The `api` engine needs a full
+    model ID, not a CLI alias such as `sonnet`
+  - `agent.overseer.effort`: string, default `low` — reasoning effort for both engines
+    (`output_config.effort` on the `api` engine). Set it to `null` for a model that rejects the
+    parameter
   - `agent.overseer.api_key`: string, default `$ANTHROPIC_API_KEY` — resolved like
     `tracker.api_key`/`$LINEAR_API_KEY`
   - `agent.overseer.budget_threshold_k`: non-negative integer, default `4` — LEGACY (IDE-212): the
@@ -2679,7 +2681,9 @@ comment.
 - `"api"` (default) — a single read-only call to the Anthropic Messages API per consultation,
   authenticated with `agent.overseer.api_key` (resolved from `$ANTHROPIC_API_KEY`). Read-only by
   construction: the only tool offered is `emit_verdict`, whose `input_schema` *is* the verdict
-  contract, and `tool_choice` forces the model to call it. Dormant without a resolved key.
+  contract. The prompt tells the model to call it exactly once; `tool_choice` stays `auto`, because
+  current models reject a forced tool. A response that stops for any reason other than a completed
+  tool call is a fail-open no-judgement. Dormant without a resolved key.
 - `"sidecar"` (IDE-230 Path B) — one read-only classification turn through the Claude Agent SDK
   sidecar (§10.8), **reusing the Claude adapter's subscription OAuth** so no separate `api_key` is
   required. The session is launched isolated (`setting_sources: []`, `allowed_tools: []`) for a single

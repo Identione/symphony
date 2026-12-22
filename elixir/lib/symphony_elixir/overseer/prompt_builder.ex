@@ -73,7 +73,7 @@ defmodule SymphonyElixir.Overseer.PromptBuilder do
 
   # Closing instruction for the `:json` output mode (the sidecar engine, IDE-230
   # Path B). The Claude Agent SDK sidecar runs under the subscription OAuth and
-  # has no forced-tool `tool_choice`, so we ask for a bare JSON object and parse
+  # has no `emit_verdict` tool, so we ask for a bare JSON object and parse
   # it back into the same verdict map `Overseer.parse/1` validates. Mirrors the
   # `emit_verdict` tool schema in `Overseer.Client` exactly.
   @json_closing """
@@ -100,8 +100,8 @@ defmodule SymphonyElixir.Overseer.PromptBuilder do
   Render `%{system: ..., user: ...}` from the evidence bundle.
 
   `:output_mode` selects the closing instruction: `:tool` (default) asks the
-  model to call the forced `emit_verdict` tool (the `api` engine); `:json` asks
-  for a bare JSON object (the `sidecar` engine, which has no forced tool).
+  model to call the `emit_verdict` tool (the `api` engine); `:json` asks
+  for a bare JSON object (the `sidecar` engine, which has no such tool).
   """
   @spec build(evidence(), keyword()) :: %{system: String.t(), user: String.t()}
   def build(evidence, opts \\ []) when is_map(evidence) do
