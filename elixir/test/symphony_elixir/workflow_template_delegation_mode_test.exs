@@ -38,6 +38,15 @@ defmodule SymphonyElixir.WorkflowTemplateDelegationModeTest do
     |> IO.iodata_to_binary()
   end
 
+  # Short wait calls cost a model turn each: agents sent 26 of them for one gate.
+  test "the gate wait rule uses one long Bash call" do
+    rendered = prompt(body(nil), ["symphony"])
+
+    assert rendered =~ "the Bash `timeout` set to 600000"
+    assert rendered =~ "send one wait call, read its result"
+    refute rendered =~ "capped under 2 minutes"
+  end
+
   test "without the knob the body has no Workflow mode rule" do
     refute body(nil) =~ "Workflow mode"
     refute prompt(body(nil), ["symphony"]) =~ "Workflow mode"
