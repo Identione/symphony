@@ -146,6 +146,14 @@ _TOOL_RESULT_LIMIT = 8192
 # session via `init.tool_output_limit`; 0 disables the hook entirely.
 _NATIVE_TOOL_OUTPUT_LIMIT = 16384
 
+# The largest JSON message (one line) that the SDK accepts from the Claude CLI.
+# The default of the SDK is 1 MiB. One message with a few images is larger: an
+# image is base64 text in the tool result, and the results of tool calls that
+# run in parallel go in one message. The SDK then stops the session ("JSON
+# message exceeded maximum buffer size"), and each new session of the same
+# issue reads the same images and stops in the same way.
+_CLI_MESSAGE_BUFFER_LIMIT = 64 * 1024 * 1024
+
 # Keywords for mapping exception messages to structured error codes.
 _CONTEXT_WINDOW_KEYWORDS = frozenset(
     ["context window", "context_window", "context length", "context_length", "token limit"]
@@ -862,6 +870,8 @@ def build_options_payload(init_envelope: dict[str, Any]) -> dict[str, Any]:
     if isinstance(caller_env, dict):
         env.update({str(k): str(v) for k, v in caller_env.items()})
     payload["env"] = env
+
+    payload["max_buffer_size"] = _CLI_MESSAGE_BUFFER_LIMIT
 
     return payload
 
